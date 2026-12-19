@@ -1,0 +1,24 @@
+publish:
+  name: Publish battery event
+  description: Route an event to subscribers using their saved preferences.
+  fields:
+    event:
+      name: Event
+      required: true
+      selector:
+        select:
+          options:
+            - battery.low
+            - battery.critical
+            - battery.daily
+    title:
+      name: Title
+      required: true
+      selector:
+        text:
+    message:
+      name: Message
+      required: true
+      selector:
+        text:
+          multiline: true

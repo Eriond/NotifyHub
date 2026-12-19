@@ -1,0 +1,17 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "NotifyHub",
+        "description": "Select the existing battery warning recipient. This account starts with normal notifications for all three events. Other accounts start unsubscribed.",
+        "data": {
+          "recipient": "Companion app phone"
+        }
+      }
+    },
+    "abort": {
+      "single_instance_allowed": "NotifyHub is already configured.",
+      "no_devices": "No active Companion app push targets were found."
+    }
+  }
+}

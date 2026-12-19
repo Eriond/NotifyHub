@@ -1,0 +1,17 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "NotifyHub",
+        "description": "Välj den telefon som redan får batterivarningar. Kontot får vanliga notiser för alla tre händelserna. Övriga konton börjar utan prenumerationer.",
+        "data": {
+          "recipient": "Telefon"
+        }
+      }
+    },
+    "abort": {
+      "single_instance_allowed": "NotifyHub is already configured.",
+      "no_devices": "No active Companion app push targets were found."
+    }
+  }
+}
