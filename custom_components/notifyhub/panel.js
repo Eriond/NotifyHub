@@ -17,14 +17,38 @@ class NotifyHubPanel extends HTMLElement {
   async request(args) {
     const uid = this.uid;
     const root = this.shadowRoot;
-    root.querySelectorAll("button,select").forEach(el => el.disabled = true);
+    const controls = [...root.querySelectorAll("button,select")].filter(el => !el.disabled);
+    const save = root.querySelector("#save");
+    const label = save?.textContent;
+    controls.forEach(el => el.disabled = true);
+    if (args.save) {
+      save.setAttribute("aria-busy","true");
+      save.textContent = this.no ? "Lagrer…" : this.sv ? "Sparar…" : "Saving…";
+    }
     try {
       const result = await this.h.callWS({type:"notifyhub/preferences", ...args});
       if (this.uid !== uid) return;
       this.data = result;
       this.draw(args.test ? "TEST · OK" : args.save ? (this.no ? "Lagret" : this.sv ? "Sparat" : "Saved") : "");
+      if (args.save) {
+        const message = this.h.localize?.("ui.common.successfully_saved") ||
+          (this.no ? "Innstillingene er lagret" : this.sv ? "Inställningarna har sparats" : "Settings saved");
+        this.dispatchEvent(new CustomEvent("hass-notification", {
+          bubbles:true, composed:true, detail:{message}
+        }));
+      }
     } catch (e) {
       if (this.uid !== uid) return;
+      if (args.save) {
+        controls.forEach(el => el.disabled = false);
+        save.removeAttribute("aria-busy");
+        save.textContent = label;
+        const output = root.querySelector("output");
+        output.className = "error";
+        output.textContent = (this.no ? "Ikke lagret. " : this.sv ? "Inte sparat. " : "Not saved. ") +
+          (e.message || String(e));
+        return;
+      }
       const error = document.createElement("p");
       error.textContent = e.message || String(e);
       const reload = document.createElement("button");
@@ -53,7 +77,16 @@ class NotifyHubPanel extends HTMLElement {
         button,select{background:var(--secondary-background-color);color:inherit;
           border:1px solid var(--divider-color);border-radius:10px;padding:9px;font:inherit;min-height:44px}
         select{max-width:55%}button{cursor:pointer} button:disabled{opacity:.55;cursor:default}
-        #save{background:var(--primary-color);color:var(--text-primary-color);padding:10px 22px}
+        #save{padding:10px 22px;min-width:100px;font-weight:600}
+        #save:disabled{background:var(--disabled-color,#8883);color:var(--disabled-text-color,#777);
+          background:color-mix(in srgb,var(--primary-text-color,#888) 10%,transparent);
+          border-color:transparent;opacity:1}
+        #save:enabled,#save[aria-busy="true"]{background:var(--primary-color,#0288d1);
+          color:var(--text-primary-color,#fff);border-color:transparent}
+        #save:enabled:active,#save[aria-busy="true"]{filter:brightness(.80);transform:translateY(1px)}
+        #save[aria-busy="true"]{cursor:progress}
+        #save:focus-visible{outline:2px solid var(--primary-color);outline-offset:3px}
+        output.error{color:var(--error-color)}
         #alarm{color:var(--error-color)}footer{flex-wrap:wrap}output{color:var(--primary-color)}
         @media(max-width:440px){.line{flex-wrap:wrap}select{max-width:100%}section{padding:14px}}
       </style>
@@ -67,7 +100,7 @@ class NotifyHubPanel extends HTMLElement {
           <p>${tr("Båda ger en notis vid 10 % och ett larm vid 5 %. Ett direkt fall till 5 % ger bara larmet.",
           "Begge gir et varsel ved 10 % og en alarm ved 5 %. Et direkte fall til 5 % gir kun alarmen.","Both sends a notification at 10% and an alarm at 5%. A direct fall to 5% or below only sends the alarm.")}</p>
         </section>
-        <footer><button id="save">${tr("Spara","Lagre","Save")}</button><output role="status"></output></footer>
+        <footer><button id="save" disabled>${tr("Spara","Lagre","Save")}</button><output role="status"></output></footer>
         <section><h2>${tr("Testa sparad telefon","Test lagret telefon","Test saved phone")}</h2>
           <footer><button id="notify">${tr("Testa notis","Test varsel","Test notification")}</button>
           <button id="alarm">${tr("Testa larm","Test alarm","Test alarm")}</button></footer></section>
@@ -80,9 +113,14 @@ class NotifyHubPanel extends HTMLElement {
     for (const [k,v] of Object.entries(d.devices)) phone.add(new Option(v,k));
     phone.value = d.profile.device;
     const dirty = () => {
-      q("#save").disabled = !phone.value;
-      q("#notify").disabled = q("#alarm").disabled = true;
-      q("output").textContent = tr("Ej sparat","Ikke lagret","Unsaved");
+      const changed = phone.value !== d.profile.device ||
+        Object.keys(rules).some(key => rules[key] !== d.profile.rules[key]);
+      q("#save").disabled = !changed || !phone.value;
+      q("#notify").disabled = q("#alarm").disabled = changed || !phone.value;
+      q("output").className = "";
+      q("output").textContent = !phone.value
+        ? tr("Välj en registrerad telefon.","Velg en registrert telefon.","Select a registered phone.")
+        : changed ? tr("Ej sparat","Ikke lagret","Unsaved") : "";
     };
     phone.onchange = dirty;
     for (const [key,names] of Object.entries(d.events)) {

@@ -17,7 +17,7 @@ from .devices import devices
 from .policy import DOMAIN, EVENTS, initial, packet, route, validate
 
 _LOGGER = logging.getLogger(__name__)
-URL = "/notifyhub-static/panel-0.1.1.js"
+URL = "/notifyhub-static/panel-0.1.2.js"
 READY = "binary_sensor.notifyhub_ready"
 
 
