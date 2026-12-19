@@ -27,6 +27,7 @@ async def async_setup(hass, config):
         StaticPathConfig(URL, str(Path(__file__).with_name("panel.js")), False)])
     ws.async_register_command(hass, preferences)
     ws.async_register_command(hass, manage)
+    ws.async_register_command(hass, import_setup)
     return True
 
 
@@ -93,7 +94,7 @@ async def preferences(hass, connection, msg):
                     raise ValueError("Reload before saving")
                 data = msg["save"]
                 validate(data, mine, shown)
-                profile = {"device":data["device"], "rules":{**profile["rules"], **data["rules"]}}
+                profile = {**profile, "device":data["device"], "rules":{**profile["rules"], **data["rules"]}}
                 await hub.persist(hub.catalog, {**hub.users, uid:profile})
             if "test" in msg:
                 if profile["device"] not in mine:
@@ -110,6 +111,47 @@ async def preferences(hass, connection, msg):
                 "profile":{"device":profile["device"],"rules":rules},
                 "events":labels, "revision":hub.rev,
                 "catalog":hub.catalog if connection.user.is_admin else shown})
+    except (ValueError, KeyError, TypeError, HomeAssistantError) as err:
+        connection.send_error(msg["id"], "invalid_request", str(err))
+
+
+@ws.websocket_command({
+    vol.Required("type"): "notifyhub/import_setup",
+    vol.Required("events"): dict, vol.Required("profiles"): dict,
+})
+@ws.async_response
+async def import_setup(hass, connection, msg):
+    """Import an existing installation only before the first edit."""
+    if not connection.user.is_admin:
+        connection.send_error(msg["id"], "unauthorized", "Administrator required")
+        return
+    try:
+        hub = hass.data[DOMAIN]
+        async with hub.lock:
+            if hub.rev != 1 or hub.catalog != seed() or len(hub.users) != 1:
+                raise ValueError("Requires untouched initial setup")
+            catalog = {k:metadata(k, v) for k,v in msg["events"].items()}
+            if not catalog or any(m["status"] != "active" for m in catalog.values()):
+                raise ValueError("Expected active events")
+            for m in catalog.values():
+                follow = m["escalates_to"]
+                if follow and (follow not in catalog or catalog[follow]["escalates_to"]):
+                    raise ValueError("Invalid escalation")
+            phones, users = devices(hass), {}
+            for alias, profile in msg["profiles"].items():
+                if not alias or not alias.isalnum() or not isinstance(profile, dict):
+                    raise ValueError("Invalid alias or profile")
+                validate(profile, phones, catalog)
+                key = profile["device"]
+                uid = phones[key][0]
+                if uid in users:
+                    raise ValueError("Each phone must belong to a separate account")
+                users[uid] = {"alias":alias,"device":key,"rules":profile["rules"]}
+            if not hub.users.keys() <= users.keys():
+                raise ValueError("Missing original account")
+            await hub.persist(catalog, users)
+            describe(hass, catalog)
+            connection.send_result(msg["id"], {"profiles":len(users),"events":len(catalog),"revision":hub.rev})
     except (ValueError, KeyError, TypeError, HomeAssistantError) as err:
         connection.send_error(msg["id"], "invalid_request", str(err))
 
@@ -131,7 +173,7 @@ class Hub:
     async def change(self, key, data, op):
         old = self.catalog.get(key)
         catalog = dict(self.catalog)
-        users = {u:{"device":p["device"],"rules":dict(p["rules"])} for u,p in self.users.items()}
+        users = {u:{**p,"rules":dict(p["rules"])} for u,p in self.users.items()}
         if op == "create" and old:
             raise ValueError("Event ID already exists")
         if op in ("update","delete") and not old:
@@ -170,12 +212,26 @@ class Hub:
             except (TypeError, ValueError, KeyError) as err:
                 raise HomeAssistantError(str(err)) from err
 
-    async def send(self, uid, profile, title, message, alarm):
+    async def send(self, uid, profile, title, message, alarm, options=None):
         phone = devices(self.hass).get(profile["device"])
         if not phone or phone[0] != uid:
             raise HomeAssistantError("Selected phone missing or reassigned")
-        await self.hass.services.async_call("notify", phone[2],
-            packet(title, message, alarm, phone[3]), blocking=True)
+        payload = packet(title, message, alarm, phone[3])
+        if options:
+            extra = payload.setdefault("data", {})
+            if "tag" in options:
+                extra["tag"] = options["tag"]
+            buttons = []
+            if "path" in options:
+                extra["url" if phone[3] else "clickAction"] = options["path"]
+                if "open_label" in options:
+                    buttons.append({"action":"URI","uri":options["path"],"title":options["open_label"]})
+            button = options.get("buttons", {}).get(profile.get("alias"))
+            if button:
+                buttons.append(button)
+            if buttons:
+                extra["actions"] = buttons
+        await self.hass.services.async_call("notify", phone[2], payload, blocking=True)
 
     async def publish(self, call):
         data = call.data
@@ -187,9 +243,12 @@ class Hub:
             return
 
         async def deliver(uid, profile):
+            alias = profile.get("alias")
+            if not data.get("deliver_to", {}).get(alias, data.get("broadcast", True)):
+                return
             mode = route(profile["rules"], key)
             if mode != "off":
-                await self.send(uid, profile, data.get("title") or meta["name"], data["message"], mode == "alarm")
+                await self.send(uid, profile, data.get("title") or meta["name"], data["message"], mode == "alarm", data if any(k in data for k in ("path","tag","buttons")) else None)
         results = await asyncio.gather(*(deliver(uid, p) for uid, p in self.users.items()),
                                        return_exceptions=True)
         for result in results:
@@ -218,7 +277,12 @@ async def async_setup_entry(hass, entry):
     hass.data[DOMAIN] = hub
     service.async_register_admin_service(hass, DOMAIN, "publish", hub.publish,
         schema=vol.Schema({vol.Optional("event"): str, vol.Optional("event_id"): str,
-                           vol.Optional("title"): str, vol.Required("message"): str}))
+                           vol.Optional("title"): str, vol.Required("message"): str,
+                           vol.Optional("tag"): str, vol.Optional("open_label"): str,
+                           vol.Optional("path"): vol.Match(r"^/[a-zA-Z0-9_-]+(?:/[a-zA-Z0-9_-]+)*$"),
+                           vol.Optional("broadcast"): bool, vol.Optional("deliver_to"): {str:bool},
+                           vol.Optional("buttons"): {str:{vol.Required("action"):vol.Match(r"^[A-Z0-9_]+$"),
+                                                          vol.Required("title"):str}}}))
     service.async_register_admin_service(hass, DOMAIN, "register", hub.register,
         schema=vol.Schema({vol.Required("event_id"):str,vol.Required("name"):str,
             vol.Required("category"):str,vol.Optional("description"):str,

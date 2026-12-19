@@ -56,3 +56,20 @@ The title defaults to the event name. The original `event` field and the alterna
 ## Development
 
 Run `python tests/test_hub.py` with PyYAML and voluptuous, and `node tests/panel.cjs` with jsdom 26. The tests use simulated HA services and a DOM. They do not send real notifications.
+
+### Moving existing alerts
+
+An administrator can import a catalogue and subscriptions once, before the first
+edit on a fresh installation. The WebSocket command `notifyhub/import_setup`
+takes an `events` object keyed by event ID (same metadata as Register) and a
+`profiles` object keyed by short alphanumeric aliases. Each profile needs a
+Companion config entry ID as `device` and a `rules` object with one delivery
+mode per event. Include the setup account. Each phone must have a different
+owner. This replaces the starter events in one save. Further imports are refused.
+
+In Publish YAML, use `path` for a local dashboard route, `open_label` for a
+history button and `tag` to replace an older alert. For individual reminders,
+`buttons` maps aliases to action and title pairs. The automation handles the
+button press. Set `broadcast: false` and `deliver_to: {A: true}` for a reminder
+to A alone. With broadcast enabled, `deliver_to: {A: false}` skips A.
+Personal subscription choices still apply.

@@ -127,6 +127,37 @@ class TestHub(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(self.h.data["notifyhub"].users,previous)
             new.async_save.assert_awaited_once()
 
+    async def test_import_and_personal_reminder(self):
+        from custom_components.notifyhub import import_setup
+        hub=self.hub
+        hub.rev=1
+        del hub.users["v"]
+        self.conn.user.is_admin=True
+        msg=dict(id=5, events={"demo.hot":dict(category="Demo",name="Hot")},
+            profiles={"A":dict(device="a",rules={"demo.hot":"alarm"}),
+                      "B":dict(device="b",rules={"demo.hot":"notify"})})
+        await import_setup(self.h,self.conn,msg)
+        self.assertEqual(hub.rev,2)
+        await import_setup(self.h,self.conn,msg)
+        self.conn.send_error.assert_called_once()
+        await hub.change("demo.hot",{"name":"Too hot"},"update")
+        await preferences(self.h,self.conn,dict(id=6,revision=3,save=msg["profiles"]["A"]))
+        data=dict(event="demo.hot",message="test",broadcast=False,deliver_to={"A":True},
+                  path="/history",open_label="See",buttons={"A":dict(action="LATER_A",title="Later")})
+        await hub.publish(NS(data=data))
+        mock=self.h.services.async_call
+        mock.assert_awaited_once()
+        packet=mock.await_args.args[2]["data"]
+        self.assertEqual(packet["channel"],"alarm_stream")
+        self.assertEqual(packet["clickAction"],"/history")
+        self.assertEqual(packet["actions"][1]["action"],"LATER_A")
+        data["deliver_to"]={"B":True}
+        await hub.publish(NS(data=data))
+        packet=mock.await_args.args[2]["data"]
+        self.assertEqual(packet["url"],"/history")
+        self.assertEqual(len(packet["actions"]),1)
+        self.assertNotIn("push",packet)
+
     def test_rules(self):
         from custom_components.notifyhub.catalog import monitor,metadata
         key="freezer.warm"
