@@ -78,9 +78,72 @@ class TestHub(unittest.IsolatedAsyncioTestCase):
         p["rules"]["battery.daily"]="both"
         with self.assertRaises(ValueError): validate(p,{"a":"mine"})
 
-    def test_catalogue(self):
+    async def test_catalogue(self):
+        from custom_components.notifyhub import manage, service
         spec = yaml.safe_load((root/"custom_components/notifyhub/services.yaml").read_text())
-        self.assertEqual(set(spec["publish"]["fields"]["event"]["selector"]["select"]["options"]),
-                         set(initial("")["rules"]))
+        self.assertIn("register",spec)
+        self.conn.user.is_admin=False
+        msg=dict(id=1,revision=0,operation="create",event_id="utility.warm",
+                 data=dict(category="Utility",name="Too warm",default="notify"))
+        await manage(self.h,self.conn,msg)
+        self.conn.send_error.assert_called_once()
+        self.assertNotIn("utility.warm",self.hub.catalog)
+        self.conn.user.is_admin=True
+        await manage(self.h,self.conn,msg)
+        self.assertEqual(self.hub.users["u"]["rules"]["utility.warm"],"notify")
+        opts=service.async_set_service_schema.call_args.args[3]["fields"]["event"]["selector"]["select"]["options"]
+        self.assertIn("utility.warm",[x["value"] for x in opts])
+        self.hub.users["u"]["rules"]["utility.warm"]="off"
+        await self.hub.register(NS(data=dict(event_id="utility.warm",name="Heat",category="Kitchen")))
+        self.assertEqual(self.hub.users["u"]["rules"]["utility.warm"],"off")
+        await self.hub.publish(NS(data=dict(event_id="utility.warm",message="test")))
+        self.h.services.async_call.assert_awaited_once()
+        self.assertEqual(self.h.services.async_call.await_args.args[1],"mobile_app_iphone")
+        with self.assertRaises(ValueError):
+            await self.hub.change("utility.warm",{"confirm":"utility.warm"},"delete")
+        await self.hub.change("utility.warm",{"status":"archived"},"update")
+        await self.hub.publish(NS(data=dict(event="utility.warm",message="test")))
+        self.assertEqual(self.h.services.async_call.await_count,1)
+        await self.hub.change("utility.warm",{"confirm":"utility.warm"},"delete")
+        self.assertNotIn("utility.warm",self.hub.users["v"]["rules"])
+
+    async def test_migration(self):
+        import custom_components.notifyhub as nh
+        previous=self.hub.users
+        previous["v"]["rules"]["battery.daily"]="off"
+        old,new=MagicMock(),MagicMock()
+        new.async_load=AsyncMock(return_value=None)
+        old.async_load=AsyncMock(return_value=previous)
+        new.async_save=AsyncMock()
+        from unittest.mock import patch
+        with patch.object(nh,"Store",side_effect=[new,old,new]),patch.object(
+                nh.panel_custom,"async_register_panel",new_callable=AsyncMock):
+            await nh.async_setup_entry(self.h, NS(entry_id="old"))
+            snapshot=new.async_save.await_args.args[0]
+            self.assertEqual(snapshot["users"],previous)
+            self.assertEqual(len(snapshot["catalog"]),3)
+            new.async_load.return_value=snapshot
+            await nh.async_setup_entry(self.h, NS(entry_id="old"))
+            self.assertEqual(self.h.data["notifyhub"].users,previous)
+            new.async_save.assert_awaited_once()
+
+    def test_rules(self):
+        from custom_components.notifyhub.catalog import monitor,metadata
+        key="freezer.warm"
+        meta=metadata(key,dict(name="Warm",category="Freezer"))
+        v=dict(entity="climate.freezer",attribute="current_temperature",
+               op="above",reference="temperature",value="3",minutes="5")
+        cfg=monitor(key,meta,v)
+        t=cfg["triggers"][0]
+        self.assertEqual(t["for"]["minutes"],5)
+        self.assertIn("is_number",t["value_template"])
+        self.assertIn(" + (3.0)",t["value_template"])
+        self.assertEqual(cfg["actions"][0]["data"]["event"],key)
+        v=dict(entity="sensor.demo",op="below",value="12")
+        self.assertEqual(monitor(key,meta,v)["triggers"][0]["below"],12)
+        v.update(op="is",value="on")
+        self.assertEqual(monitor(key,meta,v)["triggers"][0]["to"],"on")
+        for bad in (dict(message="{{ secret }}"),dict(minutes=-1),dict(entity="wrong")):
+            with self.assertRaises(ValueError):monitor(key,meta,{**v,**bad})
 
 if __name__=="__main__":unittest.main()

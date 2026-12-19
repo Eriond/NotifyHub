@@ -1,19 +1,14 @@
 publish:
-  name: Publish battery event
-  description: Route an event to subscribers using their saved preferences.
+  name: Publish event
+  description: Deliver one event according to personal subscriptions.
   fields:
     event:
-      name: Event
+      name: Event ID
       required: true
       selector:
-        select:
-          options:
-            - battery.low
-            - battery.critical
-            - battery.daily
+        text:
     title:
       name: Title
-      required: true
       selector:
         text:
     message:
@@ -22,3 +17,43 @@ publish:
       selector:
         text:
           multiline: true
+register:
+  name: Register event
+  description: Create an event or refresh its labels without resetting subscriptions.
+  fields:
+    event_id:
+      name: Permanent event ID
+      example: freezer.warm
+      required: true
+      selector:
+        text:
+    category:
+      name: Category
+      required: true
+      selector:
+        text:
+    name:
+      name: Event name
+      required: true
+      selector:
+        text:
+    description:
+      name: Description
+      selector:
+        text:
+    icon:
+      name: Icon
+      selector:
+        icon:
+    default:
+      name: Initial delivery
+      selector:
+        select:
+          options:
+            - "off"
+            - notify
+            - alarm
+    escalates_to:
+      name: Follow-up event ID
+      selector:
+        text:

@@ -15,8 +15,6 @@ def initial(device):
 
 def route(rules, event):
     mode = rules.get(event, "off")
-    if event == "battery.critical" and rules.get("battery.low") == "both":
-        return "alarm"
     if mode == "both":
         return "notify"
     return mode
@@ -32,12 +30,12 @@ def packet(title, message, alarm, ios):
     return data
 
 
-def validate(profile, allowed):
+def validate(profile, allowed, catalogue=None):
     rules = profile["rules"]
-    if profile["device"] not in allowed or set(rules) != set(EVENTS):
+    if profile["device"] not in allowed or set(rules) != set(EVENTS if catalogue is None else catalogue):
         raise ValueError("Invalid phone or event")
+    links = ({"battery.low":"battery.critical"} if catalogue is None else
+             {k:m.get("escalates_to") for k,m in catalogue.items()})
     for key, mode in rules.items():
-        if mode not in MODES or (mode == "both" and key != "battery.low"):
+        if mode not in MODES or (mode == "both" and rules.get(links.get(key)) != "alarm"):
             raise ValueError("Invalid subscription")
-    if rules["battery.low"] == "both" and rules["battery.critical"] != "alarm":
-        raise ValueError("Escalation requires a 5% alarm")

@@ -50,5 +50,41 @@ const ha={user:{id:"u",name:"Demo"},language:"sv",async callWS(x){calls.push(x);
  p.hass={...ha,user:{id:"v",name:"Second"},language:"nb"};await tick();
  assert.equal(q("h1").textContent,"Mine varsler");assert(q("#alarm").disabled);
  assert(!p.shadowRoot.textContent.includes("ExamplePhone"));
- console.log("Panel tests passed");
+ const apiCalls=[];
+ data.catalog={"battery.low":{category:"Batteries",name:"Low",status:"active",icon:"mdi:battery",escalates_to:"battery.critical"}};
+ const admin={...ha,user:{id:"admin",is_admin:true,name:"Admin"},language:"en",
+   states:{"sensor.room":{state:"21",attributes:{friendly_name:"Room"}}},
+   async callWS(x){
+     if(x.operation==="create"){
+       assert.equal(x.event_id,"utility.warm");
+       data.catalog[x.event_id]=x.data;
+       return {revision:1};
+     }
+     if(x.operation==="preview"){
+       assert.equal(x.monitor.entity,"sensor.room");
+       return {alias:"Warm",triggers:[{trigger:"numeric_state"}]};
+     }
+     return structuredClone(data);
+   },
+   async callApi(method,path,config){
+     apiCalls.push(method);if(!apiCalls.includes("POST"))throw {status_code:404};return config||{};
+   }};
+ assert.equal(p.shadowRoot.querySelectorAll("nav button").length,1);
+ p.hass=admin;await tick();
+ q("nav button:nth-child(2)").click();
+ q("#admin button").click();
+ const input=(key,val)=>{const el=q("[name="+key+"]");el.value=val;
+    el.dispatchEvent(new w.Event("input",{bubbles:true}));};
+ input("category","Utility");input("name","Warm");
+ assert.equal(q("[name=event_id]").value,"utility.warm");
+ q("form").requestSubmit();await tick();
+ assert(data.catalog["utility.warm"]);
+ async function wizard(){
+   p.wizard("utility.warm");await tick();if(q("form a"))return;input("entity","sensor.room");input("value","25");
+   q("form").requestSubmit();await tick();
+   assert(q("pre"));q("form section button.primary").click();await tick();
+ }
+ await wizard();await wizard();
+ assert.deepEqual(apiCalls,["GET","GET","POST","GET","GET"]);
+ console.log("Panel and wizard tests passed");
 })().catch(err=>{console.error(err);process.exitCode=1});

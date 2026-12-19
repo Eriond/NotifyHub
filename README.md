@@ -1,71 +1,47 @@
 # NotifyHub
 
-Personal notification subscriptions for Home Assistant. The first release handles battery warnings. Each signed-in user can choose a Companion app phone, adjust delivery per event and send a test to their saved phone. Profiles are stored locally in Home Assistant.
+**Choose which Home Assistant events reach your phone, and which ones are loud enough to wake you.**
 
-**Pilot · 0.1.1** — The panel is available in English, Swedish and Norwegian. Your automations supply the message text. No device discovery or battery monitoring automations are installed by this component.
+One person can get a quiet notification when the freezer warms up. Someone else can choose an alarm or switch that alert off. Everyone uses the same Home Assistant rule.
 
 <!-- ha-marketplace:exclude-start -->
-## Installation
+## Install
 
-[Open NotifyHub in Home Assistant Marketplace](https://my.home-assistant.io/redirect/marketplace_repository/?owner=Eriond&repository=NotifyHub&category=integration)
+1. [Open NotifyHub in Home Assistant Marketplace](https://my.home-assistant.io/redirect/marketplace_repository/?owner=Eriond&repository=NotifyHub&category=integration) and select your Home Assistant instance. You can also add `https://github.com/Eriond/NotifyHub` as a custom **Integration** repository.
+2. Install NotifyHub and restart Home Assistant.
+3. In **Settings → Devices & services → Add integration**, choose **NotifyHub**. Select the first phone, then refresh your browser.
 
-1. Select the intended Home Assistant instance. In Settings → Marketplace, add `https://github.com/Eriond/NotifyHub` as a custom repository of type Integration.
-2. Install NotifyHub and restart Home Assistant Core.
-3. Go to Settings → Devices & services → Add integration → NotifyHub.
-4. Choose the initial recipient and refresh the browser to see NotifyHub in the sidebar.
-
-Manual installation uses the same steps after copying `custom_components/notifyhub` into the instance's `config/custom_components` directory and restarting.
+Use Home Assistant 2026.11 or newer. Each person needs their own Home Assistant account and a phone registered in the Companion app.
 <!-- ha-marketplace:exclude-end -->
 
-## Subscription behaviour
+## Try it on your phone
 
-The initial recipient's account starts with ordinary notifications for every event. Other accounts start unsubscribed. Each user can select one of their own registered iOS or Android Companion app phones. Give each phone a unique registration name. A missing or ambiguous phone is never silently reassigned.
+Open **NotifyHub → My notifications** in the sidebar. Choose your phone, change a setting and press **Save**. Use **Test notification** to check delivery.
 
-| Event | When your automation should publish it |
+| Choice | What happens |
 | --- | --- |
-| `battery.low` | Battery crosses from above 10% to 6–10% |
-| `battery.critical` | Battery crosses from above 5% to 5% or below |
-| `battery.daily` | A scheduled summary of batteries at 10% or below |
+| Off | No message |
+| Notification | A normal push using your phone’s settings |
+| Alarm | An urgent alert that may sound even in silent mode |
+| Both | A notification now and an alarm if a linked follow-up event occurs |
 
-Choose Off, Notification or Alarm per event. **Both** on the 10% row also sets the 5% row to Alarm. A direct drop from above 10% to 5% or below should publish only the critical event. The summary time displayed in this pilot assumes a 09:00 schedule.
+Your phone controls quiet hours. **Test alarm** can be loud. Other users choose their own phone and preferences.
 
-Quiet hours belong to the phone. Alarms use iOS critical sound or Android's alarm stream and may sound even in silent mode. Phone permissions and channel settings affect delivery. The panel test buttons send real pushes. A successful service call does not confirm receipt.
+## Create your first alert without writing code
 
-## Connect an automation
+Suppose you want a warning if a door stays open for five minutes.
 
-Replace the existing send step with a single dispatch. Keep your detector and schedule unchanged. This example uses a generic sensor and preserves an existing notification route when the component is unloaded.
+1. As an administrator, open **Manage events → New event**. Enter *Doors* and *Door left open*. Save.
+2. Select **Create rule** for the new event. Choose your door sensor and **State → Equals**. Enter `on` for a binary door sensor and **5** minutes.
+3. Select **Preview**, then **Create automation**. Home Assistant now watches the door.
+4. In **My notifications**, choose **Notification** for *Door left open* and save.
 
-```yaml
-actions:
-  - if:
-      - condition: template
-        value_template: "{{ is_state('binary_sensor.notifyhub_ready', 'on') }}"
-    then:
-      - action: notifyhub.publish
-        data:
-          event: battery.low
-          title: Low battery
-          message: "The hallway sensor needs a new battery."
-    else:
-      - action: persistent_notification.create
-        data:
-          title: Low battery
-          message: "The hallway sensor needs a new battery."
-```
+**Already have an automation?** Add **NotifyHub → Publish event** to its actions, choose the event and enter a message. Replace any previous send step for the same alert to avoid duplicates.
 
-The readiness flag indicates that the component is loaded. It does not detect a failed phone delivery. The publish action is for administrator calls and automations. Every signed-in user with a registered phone can subscribe to this shared catalogue. Only publish content appropriate for those users.
+## Good to know
 
-## Maintenance
+- The three battery entries are examples ready to connect. Installing NotifyHub alone does not monitor batteries or schedule a summary.
+- New events start off unless an administrator chooses another default. All users can see active events, so keep messages appropriate for the household.
+- Edit the rule in **Settings → Automations & scenes**. Pausing an event stops delivery. Archiving it hides it and keeps preferences. Deleting it leaves the HA automation in place.
 
-Disable the integration to return to the fallback route. Restore the original automation actions before uninstalling. Removing the integration entry deletes stored subscriptions. No personal automation files or credentials are required in this repository.
-
-## Development checks
-
-Run from the repository root with PyYAML and voluptuous for Python, and jsdom 26 for Node.
-
-```sh
-python tests/test_hub.py
-node tests/panel.cjs
-```
-
-These checks use simulated Home Assistant services and a DOM. Verify the actual installation with the panel's notification test before relying on delivery.
+[More examples, integrations and troubleshooting](docs/guide.md)
